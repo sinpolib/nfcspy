@@ -1,0 +1,143 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+    branches: [ master, main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up JDK 11
+      uses: actions/setup-java@v3
+      with:
+        java-version: '11'
+        distribution: 'temurin'
+
+    - name: Create build.gradle
+      run: |
+        cat > build.gradle << 'EOF'
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:7.4.2'
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+EOF
+
+    - name: Create settings.gradle
+      run: |
+        cat > settings.gradle << 'EOF'
+include ':app'
+EOF
+
+    - name: Create app/build.gradle
+      run: |
+        mkdir -p app
+        cat > app/build.gradle << 'EOF'
+apply plugin: 'com.android.application'
+
+android {
+    compileSdkVersion 33
+    buildToolsVersion "33.0.2"
+
+    defaultConfig {
+        applicationId "com.sinpo.nfcspy"
+        minSdkVersion 14
+        targetSdkVersion 33
+        versionCode 7
+        versionName "1.0.150710"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            debuggable true
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src']
+            res.srcDirs = ['res']
+            assets.srcDirs = ['assets']
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+}
+EOF
+
+    - name: Create proguard-rules.pro
+      run: |
+        mkdir -p app
+        cat > app/proguard-rules.pro << 'EOF'
+# ProGuard rules for NFC Spy
+-keep class com.sinpo.nfcspy.** { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+EOF
+
+    - name: Build debug APK
+      run: |
+        chmod +x gradlew 2>/dev/null || true
+        ./gradlew assembleDebug --no-daemon
+      continue-on-error: true
+
+    - name: Build release APK
+      run: |
+        ./gradlew assembleRelease --no-daemon
+      continue-on-error: true
+
+    - name: Find and list APKs
+      run: |
+        find . -name "*.apk" -type f
+
+    - name: Upload APK artifacts
+      uses: actions/upload-artifact@v3
+      if: success()
+      with:
+        name: nfcspy-apk
+        path: |
+          app/build/outputs/apk/debug/
+          app/build/outputs/apk/release/
+
+    - name: Create Release
+      if: startsWith(github.ref, 'refs/tags/')
+      uses: softprops/action-gh-release@v1
+      with:
+        files: |
+          app/build/outputs/apk/debug/*.apk
+          app/build/outputs/apk/release/*.apk
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
